@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "SPI_agent"
+version = "0.1.0"
+description = "Investigate short payments and propose evidence-based resolutions for human review."
+requires-python = ">=3.11"
+dependencies = [
+    "sqlalchemy>=2.0,<3",
+    "psycopg[binary]>=3.2,<4",
+    "alembic>=1.14,<2",
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.7,<3",
+    "python-dotenv>=1.0,<2",
+]
+
+# Install selected features with uv sync --extra agent --extra api
+# or install everything with uv sync --all-extras.
+[project.optional-dependencies]
+data = ["faker>=33"]
+api = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.34,<1",
+]
+agent = [
+    "fastmcp>=2.10,<4",
+    "langgraph>=1,<2",
+    "langchain-mcp-adapters>=0.1,<1",
+    "langfuse>=3,<5",
+]
+ui = [
+    "streamlit>=1.42,<2",
+    "httpx>=0.28,<1",
+]
+dev = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=1,<2",
+    "httpx>=0.28,<1",
+    "ruff>=0.11,<1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
