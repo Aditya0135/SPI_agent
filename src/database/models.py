@@ -1,7 +1,6 @@
 from datetime import date, datetime
-from xmlrpc.client import DateTime
+from sqlalchemy import DateTime, BigInteger, CheckConstraint, ForeignKey, ForeignKeyConstraint, UniqueConstraint
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, ForeignKeyConstraint, UniqueConstraint
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
@@ -57,6 +56,7 @@ class Invoice(Base):
             ["customer_id", "order_id"],
             ["orders.customer_id", "orders.id"]
         ),
+        UniqueConstraint("customer_id", "id")
     )
 
     invoice_number: Mapped[str] = mapped_column(
@@ -85,6 +85,10 @@ class Invoice(Base):
 
     credit_notes: Mapped[list["CreditNote"]] = relationship(
     back_populates="invoice"
+    )
+
+    payments: Mapped[list["Payment"]] = relationship(
+        back_populates="invoice"
     )
 
     pdf_path: Mapped[str | None]
