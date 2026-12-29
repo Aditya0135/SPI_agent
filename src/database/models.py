@@ -87,7 +87,12 @@ class Invoice(Base):
     back_populates="invoice"
     )
 
-    payments: Mapped[list["Payment"]] = relationship(
+    allocations: Mapped[list["PaymentAllocation"]] = relationship(
+        back_populates="invoice",
+        foreign_keys="PaymentAllocation.invoice_id"
+    )
+
+    returns: Mapped[list["ProductReturn"]] = relationship(
         back_populates="invoice"
     )
 
@@ -105,6 +110,7 @@ class InvoiceItem(Base):
     __tablename__ = "invoice_items"
 
     __table_args__ = (
+        UniqueConstraint("invoice_id", "id"),
         CheckConstraint(
             "quantity > 0",
             name="invoice_quantity"
@@ -327,7 +333,8 @@ class Payment(Base):
     __tablename__ = "payments"
 
     __table_args__ = (
-        UniqueConstraint("id", "invoice_id"),
+        UniqueConstraint("customer_id", "id"),
+
         CheckConstraint(
             "amount_cents > 0",
             name="positive_amount"
@@ -338,25 +345,75 @@ class Payment(Base):
         unique=True
     )
 
+    customer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("customers.id")
+    )
+
     invoice_reference: Mapped[str | None]
 
-    invoice_id: Mapped[int | None] = mapped_column(
-        ForeignKey("invoices.id"),
-        index=True
-    )
+    received_at: Mapped[Timestamp]
 
-    received_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True)
-    )
-
-    amount_cents: Mapped[int] = mapped_column(
-        BigInteger
-    )
+    amount_cents: Mapped[Cents]
 
     customer_note: Mapped[str | None]
 
-    invoice: Mapped[Invoice | None] = relationship(
-        back_populates="payments"
+    allocations: Mapped[list["PaymentAllocation"]] = relationship(
+        back_populates="payment"
+    )
+
+class PaymentAllocation(Base):
+    __tablename__ = "payment_allocations"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "payment_id",
+            "invoice_id"
+        ),
+
+        ForeignKeyConstraint(
+            ["customer_id", "payment_id"],
+            ["payments.customer_id", "payments.id"]
+        ),
+
+        ForeignKeyConstraint(
+            ["customer_id", "invoice_id"],
+            ["invoices.customer_id", "invoices.id"]
+        ),
+
+        CheckConstraint(
+            "allocated_cents > 0",
+            name="positive_allocation"
+        ),
+    )
+
+    customer_id: Mapped[int] = mapped_column(
+        BigInteger
+    )
+
+    payment_id: Mapped[int] = mapped_column(
+        BigInteger
+    )
+
+    invoice_id: Mapped[int] = mapped_column(
+        BigInteger,
+        index=True
+    )
+
+    allocated_cents: Mapped[Cents]
+
+    allocated_at: Mapped[Timestamp] = mapped_column(
+        server_default=func.now()
+    )
+
+    allocation_method: Mapped[str]
+
+    payment: Mapped[Payment] = relationship(
+        back_populates="allocations"
+    )
+
+    invoice: Mapped[Invoice] = relationship(
+        back_populates="allocations",
+        foreign_keys=[invoice_id]
     )
 
 class CreditNote(Base):
@@ -429,13 +486,21 @@ class Case(Base):
     __table_args__ = (
         ForeignKeyConstraint(
             ["payment_id", "invoice_id"],
-            ["payments.id", "payments.invoice_id"]
+            [
+                "payment_allocations.payment_id",
+                "payment_allocations.invoice_id"
+            ]
         ),
+
         UniqueConstraint("id", "missing_cents"),
+
+        UniqueConstraint("id", "invoice_id"),
+
         CheckConstraint(
             "missing_cents > 0",
             name="positive_shortfall"
         ),
+
         CheckConstraint(
             "status IN ('open', 'investigating', "
             "'waiting', 'review', 'resolved', 'escalated')",
@@ -444,8 +509,7 @@ class Case(Base):
     )
 
     payment_id: Mapped[int] = mapped_column(
-        BigInteger,
-        unique=True
+        BigInteger
     )
 
     invoice_id: Mapped[int] = mapped_column(
@@ -465,8 +529,12 @@ class Case(Base):
 
     invoice: Mapped[Invoice] = relationship()
 
-    payment: Mapped[Payment] = relationship(
-        foreign_keys=[payment_id]
+    allocation: Mapped["PaymentAllocation"] = relationship(
+        viewonly=True
+    )
+
+    claims: Mapped[list["CaseClaim"]] = relationship(
+        back_populates="case"
     )
 
     tool_logs: Mapped[list["ToolLog"]] = relationship(
@@ -476,6 +544,86 @@ class Case(Base):
     proposals: Mapped[list["Proposal"]] = relationship(
         back_populates="case"
     )
+
+
+class CaseClaim(Base):
+    __tablename__ = "case_claims"
+    __table_args__ = (
+        ForeignKeyConstraint(["case_id", "invoice_id"], ["cases.id", "cases.invoice_id"]),
+        ForeignKeyConstraint(
+            ["invoice_id", "invoice_item_id"], ["invoice_items.invoice_id", "invoice_items.id"]
+        ),
+        CheckConstraint("claimed_cents > 0", name="positive_claim"),
+        CheckConstraint(
+            "verified_cents >= 0 AND verified_cents <= claimed_cents", name="verified_amount"
+        ),
+        CheckConstraint(
+            "status IN ('pending','accepted','partial','rejected')", name="claim_status"
+        ),
+    )
+    case_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    invoice_id: Mapped[int] = mapped_column(BigInteger)
+    invoice_item_id: Mapped[int | None] = mapped_column(BigInteger)
+    claim_type: Mapped[str]
+    description: Mapped[str]
+    claimed_cents: Mapped[Cents | None]
+    verified_cents: Mapped[Cents | None]
+    status: Mapped[str] = mapped_column(server_default="pending")
+    evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    created_at: Mapped[Timestamp] = mapped_column(server_default=func.now())
+    case: Mapped[Case] = relationship(back_populates="claims")
+    invoice_item: Mapped[InvoiceItem | None] = relationship(foreign_keys=[invoice_item_id])
+
+
+class ProductReturn(Base):
+    __tablename__ = "returns"
+    __table_args__ = (
+        UniqueConstraint("id", "invoice_id"),
+        CheckConstraint("received_at >= requested_at", name="return_dates"),
+        CheckConstraint(
+            "status IN ('requested','authorized','received','inspected','rejected')",
+            name="return_status",
+        ),
+    )
+    return_number: Mapped[str] = mapped_column(unique=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id"), index=True)
+    requested_at: Mapped[Timestamp] = mapped_column(server_default=func.now())
+    received_at: Mapped[Timestamp | None]
+    reason: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default="requested")
+    inspection_notes: Mapped[str | None]
+    invoice: Mapped[Invoice] = relationship(back_populates="returns")
+    items: Mapped[list["ReturnItem"]] = relationship(back_populates="product_return")
+
+
+class ReturnItem(Base):
+    __tablename__ = "return_items"
+    __table_args__ = (
+        UniqueConstraint("return_id", "invoice_item_id"),
+        ForeignKeyConstraint(["return_id", "invoice_id"], ["returns.id", "returns.invoice_id"]),
+        ForeignKeyConstraint(
+            ["invoice_id", "invoice_item_id"], ["invoice_items.invoice_id", "invoice_items.id"]
+        ),
+        CheckConstraint("returned_quantity > 0", name="positive_return_quantity"),
+        CheckConstraint(
+            "accepted_quantity >= 0 AND rejected_quantity >= 0", name="nonnegative_inspection"
+        ),
+        CheckConstraint(
+            "accepted_quantity + rejected_quantity <= returned_quantity",
+            name="valid_inspection_quantity",
+        ),
+    )
+    return_id: Mapped[int] = mapped_column(BigInteger)
+    invoice_id: Mapped[int] = mapped_column(BigInteger)
+    invoice_item_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    returned_quantity: Mapped[int]
+    accepted_quantity: Mapped[int] = mapped_column(server_default="0")
+    rejected_quantity: Mapped[int] = mapped_column(server_default="0")
+    condition: Mapped[str | None]
+    inspection_notes: Mapped[str | None]
+    product_return: Mapped[ProductReturn] = relationship(back_populates="items")
+    invoice_item: Mapped[InvoiceItem] = relationship(foreign_keys=[invoice_item_id])
+
 
 class ToolLog(Base):
     __tablename__ = "tool_logs"
