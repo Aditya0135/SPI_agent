@@ -349,6 +349,8 @@ class Payment(Base):
         ForeignKey("customers.id")
     )
 
+    # Optional remittance hint from the bank or customer. A transfer that pays
+    # several invoices is represented authoritatively by PaymentAllocation rows.
     invoice_reference: Mapped[str | None]
 
     received_at: Mapped[Timestamp]
@@ -363,6 +365,10 @@ class Payment(Base):
 
 class PaymentAllocation(Base):
     __tablename__ = "payment_allocations"
+
+    # One row allocates part of a payment to one invoice. Multiple rows allow a
+    # single bank transfer to cover multiple invoices. Short allocations can
+    # create separate invoice-level Cases, each with its own missing cents.
 
     __table_args__ = (
         UniqueConstraint(
@@ -482,6 +488,9 @@ class Email(Base):
 
 class Case(Base):
     __tablename__ = "cases"
+
+    # Cases are invoice-level investigations. A multi-invoice payment can have
+    # multiple cases, one for each invoice allocation that leaves a shortfall.
 
     __table_args__ = (
         ForeignKeyConstraint(
