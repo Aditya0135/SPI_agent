@@ -16,5 +16,21 @@ services:
       retries: 20
       start_period: 5s
 
+  spi:
+    build: .
+    profiles: [intake]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-spi_db}
+      POSTGRES_USER: ${POSTGRES_USER:-spi_agent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    volumes:
+      - ./data:/data:ro
+
 volumes:
   postgres_data:

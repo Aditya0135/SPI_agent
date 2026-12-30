@@ -60,6 +60,45 @@ All financial actions require human approval.
 | CI/CD | GitHub Actions |
 | Cloud Deployment | AWS |
 
+## Run payment intake in Docker
+
+On the server, use Docker with the Compose plugin. Copy `.env.example` to
+`.env` if you are setting up a new workspace. Set `POSTGRES_PASSWORD` and
+`GROQ_API_KEY` there. Use a key from your Groq Free plan for
+`openai/gpt-oss-20b`. PDF and image OCR run inside the worker container.
+Groq receives the extracted document text or source API JSON.
+
+```bash
+docker compose build spi
+docker compose run --rm spi alembic upgrade head
+```
+
+Put input files in the server's `data/` directory, which the worker mounts
+read-only as `/data`. The user inside the container needs read access to them.
+Preview extraction from a PDF, an image, or API JSON.
+
+```bash
+docker compose run --rm spi python -m ingestion.run_llm_payment --pdf /data/bill.pdf
+docker compose run --rm spi python -m ingestion.run_llm_payment --image /data/scan.jpg
+docker compose run --rm spi python -m ingestion.run_llm_payment --api-json /data/remittance.json
+```
+
+To match and apply a confirmed payment, add `--bank-json`. That JSON uses
+`payment_reference`, `customer_id`, `received_at` (an ISO 8601 timestamp
+with timezone), `amount_cents`, and `currency` (`EUR`). It can also
+include `invoice_reference` and `customer_note`. The invoice and customer
+must already exist in PostgreSQL.
+
+```bash
+docker compose run --rm spi python -m ingestion.run_llm_payment \
+  --pdf /data/bill.pdf --bank-json /data/bank_payment.json
+```
+
+The worker prints JSON and exits. A new short payment returns the opened
+case IDs. PostgreSQL uses the existing `postgres_data` volume for the
+Compose project. On a fresh server, the migration creates the schema and
+you can then load the invoice and customer records.
+
 ## Investigation Workflow
 
 1. Receive and extract payment information.
